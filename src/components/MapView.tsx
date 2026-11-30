@@ -32,6 +32,9 @@ interface Props {
   focus: FocusTarget | null
   fitKey: number
   searchingArea: boolean
+  /** harita kullanıcı tarafından kaydırıldıkça/zoom yapıldıkça yeni bölgeyi otomatik ara */
+  autoSearch: boolean
+  onAutoSearchChange: (v: boolean) => void
   draining: boolean
   onHover: (id: string | null) => void
   onSelect: (id: string, source: FocusSource) => void
@@ -217,24 +220,101 @@ function FocusHandler({
   return null
 }
 
-function SearchAreaButton({ onSearchArea, searchingArea }: { onSearchArea: Props['onSearchArea']; searchingArea: boolean }) {
+function SearchAreaControl({
+  onSearchArea,
+  searchingArea,
+  autoSearch,
+  onAutoSearchChange,
+}: Pick<Props, 'onSearchArea' | 'searchingArea' | 'autoSearch' | 'onAutoSearchChange'>) {
   const map = useMap()
+  const cbRef = useRef(onSearchArea)
+  const autoRef = useRef(autoSearch)
+  useEffect(() => {
+    cbRef.current = onSearchArea
+    autoRef.current = autoSearch
+  }, [onSearchArea, autoSearch])
+
+  const searchView = () => {
+    const c = map.getCenter()
+    const corner = map.getBounds().getNorthEast()
+    const radiusKm = haversineKm(c.lat, c.lng, corner.lat, corner.lng)
+    cbRef.current(c.lat, c.lng, Math.max(2, Math.round(radiusKm)))
+  }
+  const searchViewRef = useRef(searchView)
+  useEffect(() => {
+    searchViewRef.current = searchView
+  })
+
+  // Yalnızca kullanıcı hareketlerinde (sürükleme, tekerlek, pinch, zoom butonu, klavye) ara.
+  // fitBounds/flyTo ve popup autoPan gibi programatik hareketler aramayı tetiklemez.
+  useEffect(() => {
+    const container = map.getContainer()
+    let userMove = false
+    let timer = 0
+    const mark = () => {
+      userMove = true
+    }
+    const markTouch = (e: TouchEvent) => {
+      if (e.touches.length >= 2) userMove = true
+    }
+    const markZoomBtn = (e: MouseEvent) => {
+      if ((e.target as HTMLElement | null)?.closest('.leaflet-control-zoom')) userMove = true
+    }
+    const markKey = (e: KeyboardEvent) => {
+      if (['+', '-', '=', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) userMove = true
+    }
+    const onMoveStart = () => window.clearTimeout(timer)
+    const onMoveEnd = () => {
+      if (!userMove) return
+      userMove = false
+      if (!autoRef.current) return
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => searchViewRef.current(), 700)
+    }
+    map.on('dragstart', mark)
+    map.on('dblclick', mark)
+    map.on('movestart', onMoveStart)
+    map.on('moveend', onMoveEnd)
+    container.addEventListener('wheel', mark, { passive: true })
+    container.addEventListener('touchstart', markTouch, { passive: true })
+    container.addEventListener('click', markZoomBtn, true)
+    container.addEventListener('keydown', markKey)
+    return () => {
+      window.clearTimeout(timer)
+      map.off('dragstart', mark)
+      map.off('dblclick', mark)
+      map.off('movestart', onMoveStart)
+      map.off('moveend', onMoveEnd)
+      container.removeEventListener('wheel', mark)
+      container.removeEventListener('touchstart', markTouch)
+      container.removeEventListener('click', markZoomBtn, true)
+      container.removeEventListener('keydown', markKey)
+    }
+  }, [map])
+
+  // kontrol üzerindeki tıklama/sürükleme haritaya geçmesin
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!ref.current) return
+    L.DomEvent.disableClickPropagation(ref.current)
+    L.DomEvent.disableScrollPropagation(ref.current)
+  }, [])
+
   return (
-    <button
-      className={`search-area-btn${searchingArea ? ' loading' : ''}`}
-      type="button"
-      onClick={() => {
-        const c = map.getCenter()
-        const corner = map.getBounds().getNorthEast()
-        const radiusKm = haversineKm(c.lat, c.lng, corner.lat, corner.lng)
-        onSearchArea(c.lat, c.lng, Math.max(2, Math.round(radiusKm)))
-      }}
-    >
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 1 0-.7.7l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0A4.5 4.5 0 1 1 14 9.5 4.5 4.5 0 0 1 9.5 14z" />
-      </svg>
-      {searchingArea ? 'Searching...' : 'Search this area'}
-    </button>
+    <div className="search-area-wrap" ref={ref}>
+      <label className="search-area-auto">
+        <input type="checkbox" checked={autoSearch} onChange={(e) => onAutoSearchChange(e.target.checked)} />
+        Search as I move the map
+      </label>
+      {(!autoSearch || searchingArea) && (
+        <button className={`search-area-btn${searchingArea ? ' loading' : ''}`} type="button" onClick={searchView}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 1 0-.7.7l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0A4.5 4.5 0 1 1 14 9.5 4.5 4.5 0 0 1 9.5 14z" />
+          </svg>
+          {searchingArea ? 'Searching...' : 'Search this area'}
+        </button>
+      )}
+    </div>
   )
 }
 
@@ -329,7 +409,7 @@ function MarkersLayer({
   return null
 }
 
-export function MapView({ entries, hoveredId, focus, fitKey, searchingArea, draining, onHover, onSelect, onSearchArea }: Props) {
+export function MapView({ entries, hoveredId, focus, fitKey, searchingArea, autoSearch, onAutoSearchChange, draining, onHover, onSelect, onSearchArea }: Props) {
   const registryRef = useRef<MarkerRegistry>(new Map())
   const clusterRef = useRef<ClusterGroup | null>(null)
   const [timesMap, setTimesMap] = useState<Record<string, TransitTimes | null>>({})
@@ -373,7 +453,7 @@ export function MapView({ entries, hoveredId, focus, fitKey, searchingArea, drai
         <TransitLayer />
         <MarkersLayer entries={entries} hoveredId={hoveredId} onHover={onHover} onSelect={onSelect} registryRef={registryRef} clusterRef={clusterRef} timesMap={timesMap} />
         <FocusHandler focus={focus} entries={entries} draining={draining} registryRef={registryRef} clusterRef={clusterRef} />
-        <SearchAreaButton onSearchArea={onSearchArea} searchingArea={searchingArea} />
+        <SearchAreaControl onSearchArea={onSearchArea} searchingArea={searchingArea} autoSearch={autoSearch} onAutoSearchChange={onAutoSearchChange} />
       </MapContainer>
       <div className="map-legend">
         <span className="legend-sources">

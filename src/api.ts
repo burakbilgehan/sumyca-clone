@@ -139,7 +139,7 @@ export interface ReverseGeocodeResult {
 export async function reverseGeocode(lat: number, lng: number): Promise<ReverseGeocodeResult | null> {
   let res: Response
   try {
-    res = await fetch(`${PHOTON_REVERSE}?lat=${lat}&lon=${lng}`, { signal: AbortSignal.timeout(10000) })
+    res = await fetch(`${PHOTON_REVERSE}?lat=${lat}&lon=${lng}&lang=en`, { signal: AbortSignal.timeout(10000) })
   } catch {
     return null
   }

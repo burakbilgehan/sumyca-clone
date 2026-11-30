@@ -1,15 +1,16 @@
+import { resolveCity, type CityId } from '../geo'
 import type { SearchFormState } from '../types'
 import type { SourceAdapter, SourceSearchResult, UniversalListing } from './types'
 
 const HMLET_API = 'https://ywzjnepacv.ap-northeast-1.awsapprunner.com'
 const HMLET_CDN = 'https://cdn.hmlet.com'
 
-const CITY_IDS: Array<[RegExp, number]> = [
-  [/tokyo/i, 101],
-  [/osaka/i, 102],
-  [/singapore/i, 201],
-  [/hong ?kong/i, 301],
-]
+const CITY_IDS: Partial<Record<CityId, number>> = {
+  tokyo: 101,
+  osaka: 102,
+  singapore: 201,
+  hongkong: 301,
+}
 
 function emptyResult(): SourceSearchResult {
   return { listings: [], total: 0, hasMore: false }
@@ -24,7 +25,8 @@ export const hmletAdapter: SourceAdapter = {
   priceNote: 'utilities incl., one-time service fee extra',
   supports: { cost: true, size: true, walk: false, buildYear: false, guestsOver2: false, instant: false, preference: false },
   async search(form: SearchFormState, page: number): Promise<SourceSearchResult> {
-    const gcc = CITY_IDS.find(([re]) => re.test(form.locationName))?.[1]
+    const city = resolveCity(form)
+    const gcc = city ? CITY_IDS[city] : undefined
     if (!gcc) return emptyResult()
     const qs = new URLSearchParams({
       gcc_id: String(gcc),

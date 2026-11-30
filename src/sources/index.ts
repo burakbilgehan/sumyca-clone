@@ -75,11 +75,12 @@ function radiusCenter(listings: UniversalListing[]): { lat: number; lng: number 
 
 function applyRadius(listings: UniversalListing[], form: SearchFormState): UniversalListing[] {
   if (form.radius <= 0) return listings
-  const center = radiusCenter(listings)
+  const center = form.center ?? radiusCenter(listings)
   if (!center) return listings
   return listings.filter((l) => {
     const a = SOURCES.find((x) => x.id === l.source)
-    if (!a?.clientRadius) return true
+    // Sumyca yarıçapı kendi geocode ettiği ada göre uyguluyor; harita merkezi biliniyorsa onu da merkeze göre süz
+    if (!a?.clientRadius && !form.center) return true
     return haversineKm(center.lat, center.lng, l.location.lat, l.location.lng) <= form.radius
   })
 }

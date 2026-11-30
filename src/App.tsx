@@ -11,7 +11,14 @@ import { SearchForm } from './components/SearchForm'
 import { ListingCard } from './components/ListingCard'
 import { MapView, type FocusSource, type FocusTarget, type MapEntry } from './components/MapView'
 
+// kaynak başına otomatik yükleme sınırı; "Load more" ile artar
 const AUTO_CAP = 500
+
+function countBySource(list: UniversalListing[], id: string): number {
+  let n = 0
+  for (const l of list) if (l.source === id) n++
+  return n
+}
 
 function defaultForm(): SearchFormState {
   return {
@@ -30,6 +37,7 @@ function defaultForm(): SearchFormState {
     sort: 'costAsc',
     sources: [],
     preferenceKeys: [],
+    center: null,
   }
 }
 
@@ -51,10 +59,19 @@ function readInitialForm(): SearchFormState {
     maxCost: num('maxCost'),
     maxMinuteWalk: num('maxMinuteWalk'),
     buildYearAfter: num('buildYearAfter'),
+    radius: qs.get('radius') ? Number(qs.get('radius')) || base.radius : base.radius,
     sort: (['costAsc', 'costDesc', 'newest'] as const).find((s) => s === qs.get('sort')) ?? 'costAsc',
     sources: sourcesParam as SourceId[],
     preferenceKeys: prefParam,
+    center: readCenter(qs),
   }
+}
+
+function readCenter(qs: URLSearchParams): SearchFormState['center'] {
+  const lat = Number(qs.get('lat'))
+  const lng = Number(qs.get('lng'))
+  if (!qs.get('lat') || !qs.get('lng') || !Number.isFinite(lat) || !Number.isFinite(lng)) return null
+  return { lat, lng }
 }
 
 function syncUrl(form: SearchFormState) {
@@ -69,6 +86,11 @@ function syncUrl(form: SearchFormState) {
   qs.set('sort', form.sort)
   if (form.sources.length) qs.set('sources', form.sources.join(','))
   if (form.preferenceKeys.length) qs.set('pref', form.preferenceKeys.join(','))
+  if (form.center) {
+    qs.set('lat', form.center.lat.toFixed(5))
+    qs.set('lng', form.center.lng.toFixed(5))
+    qs.set('radius', String(form.radius))
+  }
   window.history.replaceState(null, '', `${window.location.pathname}?${qs.toString()}`)
 }
 
@@ -94,6 +116,13 @@ export default function App() {
   const [loading, setLoading] = useState(false)
   const [draining, setDraining] = useState(false)
   const [searchingArea, setSearchingArea] = useState(false)
+  const [autoSearch, setAutoSearch] = useState(() => {
+    try {
+      return localStorage.getItem('autoSearchMap') !== '0'
+    } catch {
+      return true
+    }
+  })
   const [error, setError] = useState<string | null>(null)
   const [hasMore, setHasMore] = useState(true)
   const [notes, setNotes] = useState<string[]>([])
@@ -166,12 +195,14 @@ export default function App() {
         while (true) {
           if (seq !== searchSeq.current) return
           const st = sourcesRef.current
-          const active = Object.keys(st).filter((id) => st[id].hasMore)
-          if (active.length === 0) {
+          const pending = Object.keys(st).filter((id) => st[id].hasMore)
+          if (pending.length === 0) {
             setHasMore(false)
             break
           }
-          if (resultsRef.current.length >= capRef.current) {
+          // sınır kaynak başına: küçük sayfalı kaynaklar Sumyca'nın payını yemesin
+          const active = pending.filter((id) => countBySource(resultsRef.current, id) < capRef.current)
+          if (active.length === 0) {
             setHasMore(true)
             break
           }
@@ -197,10 +228,6 @@ export default function App() {
                 setQuotes((prev) => ({ ...prev, ...q }))
               }
             }
-            if (resultsRef.current.length >= capRef.current) {
-              setHasMore(true)
-              return
-            }
           }
         }
       } finally {
@@ -212,7 +239,7 @@ export default function App() {
   )
 
   const runSearch = useCallback(
-    async (_reset = true, extraForm?: SearchFormState) => {
+    async (_reset = true, extraForm?: SearchFormState, opts: { fit?: boolean } = {}) => {
       const f = extraForm ?? formRef.current
       if (!f.locationName.trim()) return
       const seq = ++searchSeq.current
@@ -227,7 +254,8 @@ export default function App() {
         setNotes(run.notes)
         setHasMore(run.hasMore)
         setQuotes({})
-        setFitKey((k) => k + 1)
+        // harita kaydırılarak yapılan aramada görünümü yerinde bırak (yoksa fit → moveend → yeni arama döngüsü)
+        if (opts.fit !== false) setFitKey((k) => k + 1)
         setSearched(true)
         setHoveredId(null)
         setSelectedId(null)
@@ -267,15 +295,19 @@ export default function App() {
       setSearchingArea(true)
       try {
         const rg = await reverseGeocode(lat, lng)
-        const name = rg?.district || rg?.city || rg?.name || formRef.current.locationName
+        // "Chuo Ward" gibi adlar birden çok şehirde var; Sumyca'nın geocoder'ı için şehirle birlikte gönder
+        // name çoğunlukla bir dükkân/bina adı; ilçe + şehir yeterli
+        const parts = [rg?.district, rg?.city || rg?.state].filter((x): x is string => !!x && !!x.trim())
+        const name = [...new Set(parts)].join(', ') || formRef.current.locationName
         const next: SearchFormState = {
           ...formRef.current,
           locationName: name,
+          center: { lat, lng },
           radius: Math.max(2, Math.min(radiusKm, 60)),
         }
         setForm(next)
         syncUrl(next)
-        await runSearch(true, next)
+        await runSearch(true, next, { fit: false })
       } finally {
         setSearchingArea(false)
       }
@@ -408,6 +440,15 @@ export default function App() {
               focus={focus}
               fitKey={fitKey}
               searchingArea={searchingArea}
+              autoSearch={autoSearch}
+              onAutoSearchChange={(v) => {
+                setAutoSearch(v)
+                try {
+                  localStorage.setItem('autoSearchMap', v ? '1' : '0')
+                } catch {
+                  /* yok say */
+                }
+              }}
               draining={draining}
               onHover={setHoveredId}
               onSelect={onSelectListing}

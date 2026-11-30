@@ -1,3 +1,4 @@
+import { resolveCity } from '../geo'
 import type { SearchFormState } from '../types'
 import type { SourceAdapter, SourceSearchResult, UniversalListing } from './types'
 
@@ -91,10 +92,14 @@ export const tokyoFurnishedAdapter: SourceAdapter = {
   priceNote: 'base rent, utilities may be extra',
   supports: { cost: true, size: true, walk: false, buildYear: false, guestsOver2: true, instant: false, preference: false },
   async search(form: SearchFormState): Promise<SourceSearchResult> {
+    // yalnızca Tokyo envanteri var; başka şehirde aranıyorsa hiç çekme
+    const city = resolveCity(form)
+    if (city !== 'tokyo' && (city || form.center)) return { listings: [], total: 0, hasMore: false }
     const rooms = await loadRooms()
     let list = rooms
     const q = form.locationName.toLowerCase()
-    if (q && !/^tokyo/i.test(q)) {
+    // koordinatlı aramada yarıçap filtresi zaten bölgeyi daraltır
+    if (q && !form.center && !/^tokyo/i.test(q)) {
       const matches = rooms.filter((r) => r.address.city.cityName.toLowerCase().includes(q))
       if (matches.length) list = matches
     }

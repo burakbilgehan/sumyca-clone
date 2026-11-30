@@ -46,7 +46,7 @@ export function SearchForm({ form, onChange, onApply, onSearch, loading }: Props
   }, [])
 
   const onLocationInput = async (q: string) => {
-    onChange({ locationName: q })
+    onChange({ locationName: q, center: null })
     if (!q.trim()) {
       setSuggestions([])
       setOpen(false)
@@ -59,7 +59,9 @@ export function SearchForm({ form, onChange, onApply, onSearch, loading }: Props
   }
 
   const pick = (s: PlaceSuggestion) => {
-    onChange({ locationName: s.name })
+    // aynı adlı ilçeler (Chuo, Kita...) için şehirle birlikte; koordinat şehir kapsamını belirler
+    const name = [...new Set([s.name, s.city].filter((x) => x && x.trim()))].join(', ')
+    onChange({ locationName: name || s.label, center: { lat: s.lat, lng: s.lng } })
     setOpen(false)
     setSuggestions([])
   }

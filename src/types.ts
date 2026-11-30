@@ -122,4 +122,6 @@ export interface SearchFormState {
   sources: SourceId[]
   /** seçili tercih/özellik keyword key'leri (Sumyca "Preference filter"); boş dizi = filtre yok */
   preferenceKeys: string[]
+  /** arama merkezi (harita bölgesi ya da autocomplete seçimi); null = konum metninden çözülür */
+  center: { lat: number; lng: number } | null
 }

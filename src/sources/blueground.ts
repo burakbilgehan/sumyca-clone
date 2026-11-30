@@ -1,4 +1,5 @@
 import { WORKER_BASE } from '../config'
+import { resolveCity } from '../geo'
 import { addDays, todayStr } from '../price'
 import type { SearchFormState } from '../types'
 import type { SourceAdapter, SourceSearchResult, UniversalListing } from './types'
@@ -40,8 +41,8 @@ export const bluegroundAdapter: SourceAdapter = {
   priceNote: 'rent + utilities + insurance',
   supports: { cost: true, size: true, walk: false, buildYear: false, guestsOver2: true, instant: false, preference: false },
   async search(form: SearchFormState, page: number): Promise<SourceSearchResult> {
+    if (resolveCity(form) !== 'tokyo') return emptyResult()
     if (!WORKER_BASE) return emptyResult('proxy not configured (VITE_WORKER_BASE)')
-    if (!/tokyo/i.test(form.locationName)) return emptyResult()
     // tarih verilmediyse bugünden değil, uygunluk penceresi açık olsun diye +14 günden başlat;
     // konaklama 1 aydan kısaysa 30 geceye yuvarla (BG minimum ~1 ay kabul ediyor)
     const start = form.startDate || addDays(todayStr(), 14)
@@ -63,7 +64,8 @@ export const bluegroundAdapter: SourceAdapter = {
     if (form.maxCost) qs.set('priceTo', String(form.maxCost))
     const bedrooms = Math.max(1, Math.ceil(form.numGuests / 2))
     qs.set('bedrooms', String(bedrooms))
-    if (!/^\s*tokyo\s*$/i.test(form.locationName)) qs.set('query', form.locationName)
+    // harita bölgesinde koordinat var: tüm Tokyo pazarını çek, yarıçapı istemci uygular
+    if (!form.center && !/^\s*tokyo\s*$/i.test(form.locationName)) qs.set('query', form.locationName)
 
     const res = await fetch(`${WORKER_BASE}/proxy/blueground?${qs.toString()}`, { signal: AbortSignal.timeout(25000) })
     if (!res.ok) throw new Error(`Blueground failed: ${res.status}`)
